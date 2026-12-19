@@ -1,4 +1,4 @@
-Name: Globed Server
+name: Globed Server
 
 on:
   workflow_dispatch:
