@@ -1,4 +1,4 @@
-name: Globed Server
+Name: Globed Server
 
 on:
   workflow_dispatch:
@@ -333,14 +333,34 @@ jobs:
             echo "::warning title=Portwarp disabled::PORTWARP_AUTH secret is not set"
             exit 0
           fi
+
           mkdir -p "$HOME/.portwarp"
           printf '%s' "$PORTWARP_AUTH" | base64 -d | tar -xzf - -C "$HOME"
           chmod 700 "$HOME/.portwarp" || true
-          pwrp status
-          pwrp tunnels
-          pwrp connect --all --save --detach
-          sleep 5
-          pwrp ps --once
+
+          attempt=1
+          delay=10
+          max_attempts=30
+
+          while true; do
+            echo "=== Portwarp tunnel attempt $attempt/$max_attempts ==="
+            if pwrp status && pwrp tunnels && pwrp connect --all --save --detach; then
+              sleep 5
+              if pwrp ps --once; then
+                echo "Portwarp tunnel started successfully."
+                break
+              fi
+            fi
+
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "::error title=Portwarp failed::Exceeded $max_attempts attempts."
+              exit 1
+            fi
+
+            echo "Portwarp encountered an error. Retrying in ${delay}s..."
+            sleep "$delay"
+            attempt=$((attempt + 1))
+          done
 
       - name: Publish connection info
         shell: bash
