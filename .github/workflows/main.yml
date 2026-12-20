@@ -611,10 +611,14 @@ jobs:
             echo "=== Portwarp tunnel attempt $attempt/$max_attempts ==="
             if pwrp status && pwrp tunnels && pwrp connect --all --save --detach; then
               sleep 5
-              if pwrp ps --once; then
+              ps_out="$(pwrp ps --once 2>&1 || true)"
+              printf '%s\n' "$ps_out"
+              if printf '%s\n' "$ps_out" | grep -q "Running Sessions" && ! printf '%s\n' "$ps_out" | grep -q "No running sessions"; then
                 echo "Portwarp tunnel started successfully."
                 break
               fi
+              echo "Portwarp reported success but no session is running; retrying."
+              pwrp stop --all >/dev/null 2>&1 || true
             fi
 
             if [ "$attempt" -ge "$max_attempts" ]; then
@@ -659,11 +663,31 @@ jobs:
           path: url.txt
           retention-days: 1
 
-      - name: Keep server alive (5h 40m)
+      - name: Keep server alive and monitor tunnels (5h 40m)
         shell: bash
+        env:
+          CENTRAL_SERVER_URL: ${{ secrets.CENTRAL_SERVER_URL }}
         run: |
           set -euo pipefail
-          sleep 20400
+          reconnect_portwarp() {
+            echo "$(date -u +%FT%TZ) Portwarp session unhealthy; reconnecting..."
+            pwrp stop --all >/dev/null 2>&1 || true
+            sleep 2
+            pwrp connect --all --save --detach || true
+            sleep 5
+            pwrp ps --once 2>&1 || true
+          }
+          while [ "$SECONDS" -lt 20400 ]; do
+            sleep 30
+            ps_out="$(pwrp ps --once 2>&1 || true)"
+            if ! printf '%s\n' "$ps_out" | grep -q "Running Sessions" || printf '%s\n' "$ps_out" | grep -q "No running sessions"; then
+              echo "$(date -u +%FT%TZ) No running Portwarp session detected."
+              reconnect_portwarp
+            fi
+            if [ $((SECONDS % 300)) -lt 30 ]; then
+              docker compose -f globed/docker-compose.yml ps || true
+            fi
+          done
           echo "Reached end of keep-alive window."
           docker compose -f globed/docker-compose.yml ps || true
 
@@ -676,11 +700,15 @@ jobs:
           if [ -f globed/gdproxy/gdproxy.pid ]; then
             kill "$(cat globed/gdproxy/gdproxy.pid)" 2>/dev/null || true
           fi
+          if command -v pwrp >/dev/null 2>&1; then
+            pwrp stop --all >/dev/null 2>&1 || true
+          fi
           if [ -f globed/docker-compose.yml ]; then
             docker compose -f globed/docker-compose.yml stop -t 15 || true
           fi
           # Logs are rewritten every run; keep cached data small and focused on config/DBs.
-          rm -rf globed/central-data/logs globed/game-data/logs
+          # Container logs are created by root inside the container, so remove them with sudo.
+          sudo rm -rf globed/central-data/logs globed/game-data/logs || true
           python3 - <<'PY'
           import sqlite3
           from pathlib import Path
