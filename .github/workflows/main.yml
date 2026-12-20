@@ -135,14 +135,16 @@ jobs:
           if not central_core.exists():
               central_core.write_text(f'''memory_usage = 3
           compression_level = 3
+          qdb_path = ""
           enable_stat_tracking = false
           gs_password = {toml_str(gs_password)}
           gs_tcp_address = "[::]:4342"
+          gs_quic_address = ""
 
           [logging]
           file_enabled = true
           directory = "logs"
-          file_level = "debug"
+          file_level = "info"
           console_level = "info"
           filename = "central-server.log"
           rolling = false
@@ -164,14 +166,31 @@ jobs:
 
           [udp]
           enable = true
-          ping_only = true
+          ping_only = false
           address = "[::]:4340"
           ''')
 
           core_text = central_core.read_text()
+          for key, value in (
+              ("memory_usage", "3"),
+              ("compression_level", "3"),
+              ("qdb_path", '""'),
+              ("enable_stat_tracking", "false"),
+              ("gs_quic_address", '""'),
+          ):
+              if not re.search(rf"(?m)^{re.escape(key)}\s*=", core_text):
+                  core_text = set_top_level(core_text, key, value)
           core_text = set_top_level(core_text, "gs_password", toml_str(gs_password))
+          core_text = set_top_level(core_text, "gs_tcp_address", '"[::]:4342"')
+          core_text = set_in_section(core_text, "tcp", "enable", "true")
+          core_text = set_in_section(core_text, "tcp", "address", '"[::]:4340"')
           core_text = set_in_section(core_text, "ws", "enable", "true")
           core_text = set_in_section(core_text, "ws", "address", '"[::]:4341"')
+          core_text = set_in_section(core_text, "udp", "enable", "true")
+          core_text = set_in_section(core_text, "udp", "ping_only", "false")
+          core_text = set_in_section(core_text, "udp", "address", '"[::]:4340"')
+          core_text = set_in_section(core_text, "quic", "enable", "false")
+          core_text = set_in_section(core_text, "logging", "file_level", '"info"')
 
           if gdps_url:
               core_text = set_top_level(core_text, "gd_api_base_url", toml_str(gdps_url))
