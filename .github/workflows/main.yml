@@ -25,7 +25,7 @@ jobs:
       GAME_SERVER_ADDRESS: ${{ secrets.GAME_SERVER_ADDRESS }}
       CENTRAL_SERVER_URL: ${{ secrets.CENTRAL_SERVER_URL }}
       GLOBED_ADMIN_IDS: ${{ secrets.GLOBED_ADMIN_IDS }}
-      GDPS_API_BASE_URL: ${{ secrets.GDPS_API_BASE_URL }}
+      GDPS_API_BASE_URL: ${{ secrets.GDPS_API_BASE_URL || 'https://rickgdps.xyz/datastore/' }}
       GDPS_API_AUTH_TOKEN: ${{ secrets.GDPS_API_AUTH_TOKEN }}
 
     steps:
