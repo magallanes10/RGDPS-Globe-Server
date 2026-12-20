@@ -411,13 +411,15 @@ jobs:
           compression_level = 3
           central_server_url = "tcp://central:4342"
           central_server_password = {toml_str(gs_password)}
+          quic_cert_path = ""
           server_name = "RGDPS Globe Server"
           server_id = "main-server"
           server_region = "South East Asia"
           server_address = {toml_str(game_address)}
+          qdb_path = ""
           enable_stat_tracking = false
           tickrate = 30
-          verify_script_signatures = true
+          verify_script_signatures = false
 
           [tcp]
           enable = true
@@ -432,7 +434,7 @@ jobs:
           [logging]
           file_enabled = true
           directory = "logs"
-          file_level = "debug"
+          file_level = "info"
           console_level = "info"
           filename = "game-server.log"
           rolling = false
@@ -440,14 +442,38 @@ jobs:
           ''')
           else:
               game_text = game_config.read_text()
+              for key, value in (
+                  ("memory_usage", "3"),
+                  ("compression_level", "3"),
+                  ("quic_cert_path", '""'),
+                  ("server_id", '"main-server"'),
+                  ("qdb_path", '""'),
+                  ("enable_stat_tracking", "false"),
+                  ("tickrate", "30"),
+              ):
+                  if not re.search(rf"(?m)^{re.escape(key)}\s*=", game_text):
+                      game_text = set_top_level(game_text, key, value)
+              game_text = set_top_level(game_text, "verify_script_signatures", "false")
               game_text = set_top_level(game_text, "central_server_url", '"tcp://central:4342"')
               game_text = set_top_level(game_text, "central_server_password", toml_str(gs_password))
               game_text = set_top_level(game_text, "server_name", '"RGDPS Globe Server"')
               game_text = set_top_level(game_text, "server_region", '"South East Asia"')
               game_text = set_top_level(game_text, "server_address", toml_str(game_address))
               # Qunet's ping advertises the listen port, so keep it equal to the public port
+              game_text = set_in_section(game_text, "tcp", "enable", "true")
               game_text = set_in_section(game_text, "tcp", "address", f'"[::]:{game_port}"')
+              game_text = set_in_section(game_text, "udp", "enable", "true")
+              game_text = set_in_section(game_text, "udp", "ping_only", "false")
               game_text = set_in_section(game_text, "udp", "address", f'"[::]:{game_port}"')
+              game_text = set_in_section(game_text, "udp", "binds", "1")
+              game_text = set_in_section(game_text, "logging", "file_enabled", "true")
+              game_text = set_in_section(game_text, "logging", "directory", '"logs"')
+              game_text = set_in_section(game_text, "logging", "file_level", '"info"')
+              game_text = set_in_section(game_text, "logging", "console_level", '"info"')
+              game_text = set_in_section(game_text, "logging", "filename", '"game-server.log"')
+              game_text = set_in_section(game_text, "logging", "rolling", "false")
+              if not re.search(r"(?m)^retention_days\s*=", game_text):
+                  game_text = set_in_section(game_text, "logging", "retention_days", "7")
               game_config.write_text(game_text)
 
           Path("globed/game-port").write_text(f"{game_port}\n")
