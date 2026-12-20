@@ -32,6 +32,7 @@ jobs:
           path: |
             globed/central-data
             globed/game-data
+            globed/gdproxy-data
           key: globed-data-${{ github.run_id }}
           restore-keys: |
             globed-data-
@@ -78,15 +79,16 @@ jobs:
           fi
           GD_PROXY_BIN="$GITHUB_WORKSPACE/gdproxy-build/target/release/gd-proxy"
 
-          mkdir -p globed/gdproxy
+          mkdir -p globed/gdproxy globed/gdproxy-data
           SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
           cat > globed/gdproxy/config.toml <<TOML
           secret_key = "${SECRET_KEY}"
           port = 3000
           revoked_tokens = []
           max_requests_per_second = 10
-          cache_ttl = 3600
+          cache_ttl = 21600
           behind_proxy = false
+          cache_db_path = "../gdproxy-data/cache.sqlite"
           TOML
 
           cd globed/gdproxy
@@ -785,6 +787,7 @@ jobs:
           path: |
             globed/central-data
             globed/game-data
+            globed/gdproxy-data
           key: globed-data-${{ github.run_id }}
 
       - name: Queue next run
