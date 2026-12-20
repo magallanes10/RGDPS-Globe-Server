@@ -266,21 +266,98 @@ jobs:
               admin_ids.append(int(part))
 
           users_config = central_config_dir / "users.toml"
-          if admin_ids or users_config.exists():
-              users_text = users_config.read_text() if users_config.exists() else ""
-              admin_line = "super_admins = [" + ", ".join(map(str, admin_ids)) + "]"
-              if re.search(r"(?m)^super_admins\s*=.*$", users_text):
-                  users_text = re.sub(
-                      r"(?m)^super_admins\s*=.*$", lambda _: admin_line, users_text, count=1
-                  )
-              else:
-                  idx = re.search(r"(?m)^\[", users_text)
-                  if idx:
-                      users_text = users_text[:idx.start()] + admin_line + "\n" + users_text[idx.start():]
-                  else:
-                      users_text = users_text.rstrip() + ("\n" if users_text.strip() else "") + admin_line + "\n"
-              users_config.write_text(users_text)
+          users_text = users_config.read_text() if users_config.exists() else ""
+          if not users_text.strip():
+              users_text = '''database_url = "sqlite://db.sqlite?mode=rwc"
+          database_pool_size = 5
+          super_admins = []
+          mod_log_channel = 0
+          whitelist = false
+          vc_requires_discord_link = false
+          disallow_room_names = false
+          record_player_counts = false
+          player_count_retention_days = 0
+          script_sign_key = ""
+
+          [punishment_reasons]
+          mute = []
+          ban = []
+          room_ban = []
+          '''
+
+          # Keep a stable signing key across restarts; regenerate only if missing/invalid.
+          script_key_match = re.search(
+              r'(?m)^script_sign_key\s*=\s*"([0-9a-fA-F]{64})"\s*$', users_text
+          )
+          script_sign_key = (
+              script_key_match.group(1) if script_key_match else secrets.token_hex(32)
+          )
+
+          for key, value in (
+              ("database_url", '"sqlite://db.sqlite?mode=rwc"'),
+              ("database_pool_size", "5"),
+              ("mod_log_channel", "0"),
+              ("whitelist", "false"),
+              ("vc_requires_discord_link", "false"),
+              ("disallow_room_names", "false"),
+              ("record_player_counts", "false"),
+              ("player_count_retention_days", "0"),
+          ):
+              if not re.search(rf"(?m)^{re.escape(key)}\s*=", users_text):
+                  users_text = set_top_level(users_text, key, value)
+
+          users_text = set_top_level(users_text, "script_sign_key", toml_str(script_sign_key))
+          admin_line = "super_admins = [" + ", ".join(map(str, admin_ids)) + "]"
+          if re.search(r"(?m)^super_admins\s*=.*$", users_text):
+              users_text = re.sub(
+                  r"(?m)^super_admins\s*=.*$", lambda _: admin_line, users_text, count=1
+              )
+          else:
+              users_text = set_top_level(users_text, "super_admins", "[" + ", ".join(map(str, admin_ids)) + "]")
+
+          reasons_match = re.search(
+              r"(?ms)^\[punishment_reasons\]\n(.*?)(?=^\[|\Z)", users_text
+          )
+          reasons_body = reasons_match.group(1) if reasons_match else ""
+          for reason_key in ("mute", "ban", "room_ban"):
+              if not re.search(rf"(?m)^{reason_key}\s*=", reasons_body):
+                  users_text = set_in_section(users_text, "punishment_reasons", reason_key, "[]")
+
+          # Add the documented example roles only when the file has no roles yet.
+          if not re.search(r"(?m)^\[\[roles\]\]|^roles\s*=", users_text):
+              users_text = users_text.rstrip() + '''
+
+          [[roles]]
+          id = "owner"
+          priority = 100000
+          icon = "role-owner.png"
+          name_color = "#ff3880 | ff843d | ffed78 | 59ff51 | 5fffec | 7d9eff | d786ff | ff46cc"
+          discord_id = 0
+          can_name_rooms = true
+          can_kick = true
+          can_mute = true
+          can_ban = true
+          can_set_password = true
+          can_notice_everyone = true
+          can_edit_roles = true
+          can_send_features = true
+          can_rate_features = true
+
+          [[roles]]
+          id = "staff"
+          priority = 90000
+          hide = true
+          can_name_rooms = true
+
+          [[roles]]
+          id = "supporter"
+          priority = 1000
+          icon = "role-supporter.png"
+          '''
+
+          users_config.write_text(users_text)
           print(f"Configured super_admins: {admin_ids}")
+          print("Configured persistent users.toml script_sign_key")
 
           auth_config = central_config_dir / "auth.toml"
           if not auth_config.exists():

@@ -54,6 +54,7 @@ GitHub-hosted runners have a hard 6-hour job limit. The workflow runs for roughl
 - Players are disconnected during every restart (usually ~1-2 minutes of downtime). This is unavoidable on GitHub-hosted runners; use a self-hosted runner or VPS if you need 24/7 uptime without restarts.
 - Featured levels and player accounts are stored in `globed/central-data/features.sqlite` and `globed/central-data/db.sqlite`, restored from the Actions cache. If they disappear after a restart, check the run log for `Restore server data` / `Inspect restored server data` and make sure the cache was restored and saved.
 - `GLOBED_ADMIN_IDS` sets `super_admins` in `central-data/config/users.toml` on every run (for example `1536`). Repo admins can log in to the admin panel without a password. Update the secret and restart the workflow after changing it.
+- `users.toml` is generated with the documented defaults (`database_url`, pool size, whitelist/voice/room-name flags, player-count retention, empty punishment reasons). `script_sign_key` is generated once and kept stable across restarts. The example `owner` / `staff` / `supporter` roles are added only when the file has no roles yet; custom roles are preserved.
 
 ## Troubleshooting: `Failed to join the level. It is likely unlisted or deleted.`
 
