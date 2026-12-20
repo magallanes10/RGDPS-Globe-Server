@@ -214,20 +214,48 @@ jobs:
 
           auth_config = central_config_dir / "auth.toml"
           if not auth_config.exists():
-              auth_config.write_text(f'''secret_key = "{secrets.token_hex(32)}"
-          token_expiry = 86400
+              auth_text = f'''secret_key = "{secrets.token_hex(32)}"
+          token_expiry = 604800
           enable_argon = false
           argon_url = "https://argon.globed.dev"
           argon_token = ""
           trust_token_key = ""
-          ''')
+          '''
           else:
               auth_text = auth_config.read_text()
-              if re.search(r"(?m)^enable_argon\s*=", auth_text):
-                  auth_text = re.sub(r"(?m)^enable_argon\s*=.*$", "enable_argon = false", auth_text, count=1)
-              else:
-                  auth_text = "enable_argon = false\n" + auth_text
-              auth_config.write_text(auth_text)
+              if not re.search(r"(?m)^secret_key\s*=", auth_text):
+                  auth_text = f'secret_key = "{secrets.token_hex(32)}"\n' + auth_text
+              auth_text = set_top_level(auth_text, "token_expiry", "604800")
+              auth_text = set_top_level(auth_text, "enable_argon", "false")
+              if not re.search(r"(?m)^argon_url\s*=", auth_text):
+                  auth_text = set_top_level(auth_text, "argon_url", '"https://argon.globed.dev"')
+              if not re.search(r"(?m)^argon_token\s*=", auth_text):
+                  auth_text = set_top_level(auth_text, "argon_token", '""')
+              if not re.search(r"(?m)^trust_token_key\s*=", auth_text):
+                  auth_text = set_top_level(auth_text, "trust_token_key", '""')
+          auth_config.write_text(auth_text)
+
+          # --- Featured levels config ---
+          featured_config = central_config_dir / "featured-levels.toml"
+          if not featured_config.exists():
+              featured_text = '''database_url = "sqlite://features.sqlite?mode=rwc"
+          database_pool_size = 5
+          feature_cycle_interval = 86400
+          exhaust_notif_channel = 0
+          feature_notif_channel = 0
+          '''
+          else:
+              featured_text = featured_config.read_text()
+              featured_text = set_top_level(featured_text, "database_url", '"sqlite://features.sqlite?mode=rwc"')
+              if not re.search(r"(?m)^database_pool_size\s*=", featured_text):
+                  featured_text = set_top_level(featured_text, "database_pool_size", "5")
+              if not re.search(r"(?m)^feature_cycle_interval\s*=", featured_text):
+                  featured_text = set_top_level(featured_text, "feature_cycle_interval", "86400")
+              # Empty Google Sheets paths would make the server try to read ""
+              for key in ("spreadsheet_id", "google_credentials_path"):
+                  if re.search(rf'(?m)^{key}\s*=\s*""\s*$', featured_text):
+                      featured_text = remove_top_level(featured_text, key)
+          featured_config.write_text(featured_text)
 
           # --- Game server config ---
           game_config = Path("globed/game-data/config.toml")
