@@ -2,7 +2,7 @@
 
 Runs the Globed central server and game server on GitHub Actions, with:
 - Portwarp tunnel for the central server (stable `ws://` extra port on the same tunnel, or Cloudflare quick tunnel fallback if `CENTRAL_SERVER_URL` is unset)
-- Portwarp tunnel for the game server (`tcp+udp` on local port `15815`, matching the public port)
+- Portwarp tunnel for the game server (`tcp+udp` on the public port from `GAME_SERVER_ADDRESS`, matching the public port)
 - Automatic re-queue before the 6-hour GitHub Actions timeout
 - Persistent server data via Actions cache
 
@@ -14,9 +14,9 @@ Runs the Globed central server and game server on GitHub Actions, with:
 | `GH_PAT` | GitHub token that can trigger Actions workflows |
 | `CENTRAL_SERVER_URL` | Stable public central server URL, e.g. `ws://host.pwrp.cc:12346` (extra Portwarp port mapped to local `4341`/TCP). If unset, a temporary Cloudflare `wss://` URL is created each run |
 | `GLOBED_ADMIN_IDS` | Optional comma-separated Geometry Dash **account IDs** to make `super_admins` in `central-data/config/users.toml`, e.g. `1536` |
-| `GAME_SERVER_ADDRESS` | Public Portwarp address from the tunnel dashboard, e.g. `udp://host.pwrp.cc:12345` |
+| `GAME_SERVER_ADDRESS` | Public Portwarp address from the tunnel dashboard, including port, e.g. `udp://host.pwrp.cc:12345` |
 | `GLOBED_GS_PASSWORD` | Optional internal game-server password |
-| `GDPS_API_BASE_URL` | Optional GDPS API base URL |
+| `GDPS_API_BASE_URL` | Optional GDPS API base URL. Must match the GDPS used by players (`https://rickgdps.xyz/datastore/` for RGDPS, `https://www.boomlings.com/database` for official GD) |
 | `GDPS_API_AUTH_TOKEN` | Optional GDPS API token |
 
 ## Portwarp setup
@@ -24,8 +24,8 @@ Runs the Globed central server and game server on GitHub Actions, with:
 1. Create a free account at https://portwarp.com.
 2. Create a tunnel in the dashboard:
    - Protocol: `UDP + TCP` (or UDP)
-   - Local port: `15815`
-   - Enable the tunnel and copy its public address into `GAME_SERVER_ADDRESS`.
+   - Local port: **must equal the public port** Portwarp gives you (for example, if the public address ends in `:12345`, set local port `12345`). The workflow reads the listen port from `GAME_SERVER_ADDRESS`, because Qunet's ping advertises the listen port.
+   - Enable the tunnel and copy its public address into `GAME_SERVER_ADDRESS`, e.g. `udp://host.pwrp.cc:12345`.
 3. Add an **extra port** to the same tunnel for the central server:
    - Protocol: `TCP`
    - Local port: `4341`
@@ -46,3 +46,14 @@ Runs the Globed central server and game server on GitHub Actions, with:
 ## Manual trigger
 
 Actions -> Globed Server -> Run workflow.
+
+## Troubleshooting: `Failed to join the level. It is likely unlisted or deleted.`
+
+This error is generated on the joining player's client. Globed only shares the level ID; it does not send the level file. The joining player's Geometry Dash must download the level from **its own GDPS server**.
+
+- Both players must use the same **GDPS URL** (GDPS Switcher / game client), not just the same Globed server URL.
+- Both players must be logged in to that GDPS.
+- The level must be uploaded and **listed/public**. Editor, local, unlisted, or deleted levels cannot be joined by other players.
+- Test with a public community level (not a built-in main level) and confirm the joiner can download it solo.
+- If the popup stays on `Fetching level data..`, check whether RGDPS/Cloudflare is blocking `getGJLevels21.php`, disable VPN/proxy on the joiner, and verify the GDPS handles Globed's level-by-ID fetch (`type=26`).
+- `GDPS_API_BASE_URL` / `gd_api_base_url` only affects server-side GD API calls (profiles, credits, featured levels). It does not change the joining client's level download.

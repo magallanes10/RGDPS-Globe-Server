@@ -20,13 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     # GitHub-hosted runners have a hard 6 hour (360 min) limit per job.
     timeout-minutes: 355
-    env:
-      GS_PASSWORD: ${{ secrets.GLOBED_GS_PASSWORD || 'globed-internal-password-change-me' }}
-      GAME_SERVER_ADDRESS: ${{ secrets.GAME_SERVER_ADDRESS }}
-      CENTRAL_SERVER_URL: ${{ secrets.CENTRAL_SERVER_URL }}
-      GLOBED_ADMIN_IDS: ${{ secrets.GLOBED_ADMIN_IDS }}
-      GDPS_API_BASE_URL: ${{ secrets.GDPS_API_BASE_URL || 'https://rickgdps.xyz/datastore/' }}
-      GDPS_API_AUTH_TOKEN: ${{ secrets.GDPS_API_AUTH_TOKEN }}
 
     steps:
       - name: Checkout
@@ -45,6 +38,12 @@ jobs:
 
       - name: Create and update config files
         shell: bash
+        env:
+          GS_PASSWORD: ${{ secrets.GLOBED_GS_PASSWORD || 'globed-internal-password-change-me' }}
+          GAME_SERVER_ADDRESS: ${{ secrets.GAME_SERVER_ADDRESS }}
+          GLOBED_ADMIN_IDS: ${{ secrets.GLOBED_ADMIN_IDS }}
+          GDPS_API_BASE_URL: ${{ secrets.GDPS_API_BASE_URL || 'https://rickgdps.xyz/datastore/' }}
+          GDPS_API_AUTH_TOKEN: ${{ secrets.GDPS_API_AUTH_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p globed/central-data/config globed/game-data globed/tunnels
@@ -54,6 +53,7 @@ jobs:
           import re
           import secrets
           from pathlib import Path
+          from urllib.parse import urlsplit
 
           def toml_str(value: str) -> str:
               return json.dumps(value)
@@ -88,6 +88,27 @@ jobs:
           gs_password = os.environ["GS_PASSWORD"]
           gdps_url = os.environ.get("GDPS_API_BASE_URL", "").strip()
           gdps_token = os.environ.get("GDPS_API_AUTH_TOKEN", "").strip()
+
+          game_address = os.environ.get("GAME_SERVER_ADDRESS", "").strip()
+          if not game_address:
+              raise SystemExit(
+                  "GAME_SERVER_ADDRESS secret is required (e.g. udp://host.pwrp.cc:15815)"
+              )
+          try:
+              parsed_game = urlsplit(game_address)
+              if parsed_game.scheme.lower() not in ("udp", "tcp", "qunet"):
+                  raise SystemExit(
+                      f"GAME_SERVER_ADDRESS must start with udp://, tcp://, or qunet://: {game_address!r}"
+                  )
+              if parsed_game.port is None:
+                  raise SystemExit(
+                      f"GAME_SERVER_ADDRESS must include the public port: {game_address!r}"
+                  )
+              game_port = parsed_game.port
+          except ValueError as exc:
+              raise SystemExit(f"Invalid GAME_SERVER_ADDRESS: {game_address!r} ({exc})")
+          if not (1 <= game_port <= 65535):
+              raise SystemExit(f"Invalid port in GAME_SERVER_ADDRESS: {game_port}")
 
           # --- Central server config ---
           central_config_dir = Path("globed/central-data/config")
@@ -191,10 +212,7 @@ jobs:
 
           # --- Game server config ---
           game_config = Path("globed/game-data/config.toml")
-          game_address = os.environ.get("GAME_SERVER_ADDRESS", "").strip()
           if not game_config.exists():
-              if not game_address:
-                  game_address = "udp://127.0.0.1:15815"
               game_config.write_text(f'''memory_usage = 3
           compression_level = 3
           central_server_url = "tcp://central:4342"
@@ -209,12 +227,12 @@ jobs:
 
           [tcp]
           enable = true
-          address = "[::]:15815"
+          address = "[::]:{game_port}"
 
           [udp]
           enable = true
           ping_only = false
-          address = "[::]:15815"
+          address = "[::]:{game_port}"
           binds = 1
 
           [logging]
@@ -232,15 +250,17 @@ jobs:
               game_text = set_top_level(game_text, "central_server_password", toml_str(gs_password))
               game_text = set_top_level(game_text, "server_name", '"RGDPS Globe Server"')
               game_text = set_top_level(game_text, "server_region", '"South East Asia"')
-              if game_address:
-                  game_text = set_top_level(game_text, "server_address", toml_str(game_address))
+              game_text = set_top_level(game_text, "server_address", toml_str(game_address))
               # Qunet's ping advertises the listen port, so keep it equal to the public port
-              game_text = set_in_section(game_text, "tcp", "address", '"[::]:15815"')
-              game_text = set_in_section(game_text, "udp", "address", '"[::]:15815"')
+              game_text = set_in_section(game_text, "tcp", "address", f'"[::]:{game_port}"')
+              game_text = set_in_section(game_text, "udp", "address", f'"[::]:{game_port}"')
               game_config.write_text(game_text)
+
+          Path("globed/game-port").write_text(f"{game_port}\n")
           PY
 
-          cat > globed/docker-compose.yml <<'YAML'
+          GAME_PORT=$(cat globed/game-port)
+          cat > globed/docker-compose.yml <<YAML
           services:
             central:
               image: ghcr.io/globedgd/central-server:latest
@@ -260,8 +280,8 @@ jobs:
               volumes:
                 - ./game-data:/data
               ports:
-                - "15815:15815/tcp"
-                - "15815:15815/udp"
+                - "${GAME_PORT}:${GAME_PORT}/tcp"
+                - "${GAME_PORT}:${GAME_PORT}/udp"
           YAML
 
       - name: Start Globed servers
@@ -279,8 +299,33 @@ jobs:
           echo "--- game logs ---"
           docker logs globed-game 2>&1 | tail -15 || true
 
+      - name: Verify Globed servers are listening
+        shell: bash
+        run: |
+          set -euo pipefail
+          GAME_PORT=$(cat globed/game-port)
+          wait_port() {
+            local host="$1" port="$2" name="$3"
+            for i in $(seq 1 60); do
+              if timeout 1 bash -c "</dev/tcp/${host}/${port}" 2>/dev/null; then
+                echo "${name} is listening on ${host}:${port}"
+                return 0
+              fi
+              sleep 1
+            done
+            echo "::error title=${name} not listening::Port ${port} did not open within 60s"
+            docker logs globed-central 2>&1 | tail -40 || true
+            docker logs globed-game 2>&1 | tail -40 || true
+            return 1
+          }
+          wait_port 127.0.0.1 4341 central
+          wait_port 127.0.0.1 "${GAME_PORT}" game
+          docker compose -f globed/docker-compose.yml ps
+
       - name: Start Cloudflare tunnel for central server
         shell: bash
+        env:
+          CENTRAL_SERVER_URL: ${{ secrets.CENTRAL_SERVER_URL }}
         run: |
           set -euo pipefail
           url=""
@@ -330,8 +375,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$PORTWARP_AUTH" ]; then
-            echo "::warning title=Portwarp disabled::PORTWARP_AUTH secret is not set"
-            exit 0
+            echo "::error title=Portwarp disabled::PORTWARP_AUTH secret is not set"
+            exit 1
           fi
 
           mkdir -p "$HOME/.portwarp"
@@ -364,24 +409,25 @@ jobs:
 
       - name: Publish connection info
         shell: bash
+        env:
+          CENTRAL_SERVER_URL: ${{ secrets.CENTRAL_SERVER_URL }}
+          GAME_SERVER_ADDRESS: ${{ secrets.GAME_SERVER_ADDRESS }}
         run: |
           set -euo pipefail
+          GAME_PORT=$(cat globed/game-port)
           {
             echo "## Globed server is running"
             echo ""
             echo "- **Central server URL:** \`${WSS_URL}\`"
-            if [ -n "${GAME_SERVER_ADDRESS:-}" ]; then
-              echo "- **Game server address:** \`${GAME_SERVER_ADDRESS}\`"
-            else
-              echo "- **Game server address:** ⚠️ \`GAME_SERVER_ADDRESS\` secret is not set, so the game server is advertising the local fallback address."
-            fi
+            echo "- **Game server address:** \`${GAME_SERVER_ADDRESS}\`"
+            echo "- **Game server listen port:** \`${GAME_PORT}\` (Portwarp local port must match this)"
             echo "- **Server name:** RGDPS Globe Server"
             echo "- **Region:** South East Asia"
             echo ""
             if [ -n "${CENTRAL_SERVER_URL:-}" ]; then
-              echo "The central server URL is stable across restarts (Portwarp extra port). Game traffic is forwarded through Portwarp to local port 15815."
+              echo "The central server URL is stable across restarts (Portwarp extra port). Game traffic is forwarded through Portwarp to local port ${GAME_PORT}."
             else
-              echo "This run's central URL changes every restart. Game traffic is forwarded through Portwarp to local port 15815."
+              echo "This run's central URL changes every restart. Game traffic is forwarded through Portwarp to local port ${GAME_PORT}."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           touch globed/.ready
@@ -400,6 +446,15 @@ jobs:
           sleep 18600
           echo "Reached end of keep-alive window."
           docker compose -f globed/docker-compose.yml ps || true
+
+      - name: Stop Globed servers to flush data
+        if: always()
+        shell: bash
+        continue-on-error: true
+        run: |
+          if [ -f globed/docker-compose.yml ]; then
+            docker compose -f globed/docker-compose.yml stop || true
+          fi
 
       - name: Save server data
         if: always()
