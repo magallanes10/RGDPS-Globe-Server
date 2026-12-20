@@ -265,6 +265,11 @@ jobs:
                   raise SystemExit(f"Invalid GD account ID in GLOBED_ADMIN_IDS: {part!r}")
               admin_ids.append(int(part))
 
+          # Required owner/admin account.
+          if 1536 not in admin_ids:
+              admin_ids.append(1536)
+          admin_ids = sorted(set(admin_ids))
+
           users_config = central_config_dir / "users.toml"
           users_text = users_config.read_text() if users_config.exists() else ""
           if not users_text.strip():
@@ -541,6 +546,52 @@ jobs:
           wait_port 127.0.0.1 4341 central
           wait_port 127.0.0.1 "${GAME_PORT}" game
           docker compose -f globed/docker-compose.yml ps
+
+      - name: Ensure owner role for account 1536
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          import time
+          db = Path("globed/central-data/db.sqlite")
+          for _ in range(30):
+              if db.exists():
+                  break
+              time.sleep(1)
+          if not db.exists():
+              print("db.sqlite not found after wait; skipping owner role assignment")
+              raise SystemExit(0)
+
+          con = sqlite3.connect(db)
+          con.execute("PRAGMA busy_timeout=5000")
+          row = con.execute("SELECT roles FROM user WHERE account_id = ?", (1536,)).fetchone()
+          if row is None:
+              con.execute(
+                  """
+                  INSERT INTO user (
+                    account_id, cube, color1, color2, glow_color,
+                    username, name_color, is_whitelisted, admin_password_hash,
+                    roles, active_mute, active_ban, active_room_ban, discord_id
+                  ) VALUES (1536, 1, 0, 0, 0, NULL, NULL, 0, NULL, 'owner', NULL, NULL, NULL, NULL)
+                  """
+              )
+              print("Inserted owner role for account 1536")
+          else:
+              roles = (row[0] or "").strip()
+              parts = [p for p in roles.split(",") if p]
+              if "owner" not in parts:
+                  parts.insert(0, "owner")
+                  new_roles = ",".join(parts)
+                  con.execute("UPDATE user SET roles = ? WHERE account_id = ?", (new_roles, 1536))
+                  print(f"Updated account 1536 roles: {new_roles}")
+              else:
+                  print("Account 1536 already has owner role")
+          con.commit()
+          con.close()
+          PY
 
       - name: Start Cloudflare tunnel for central server
         shell: bash
