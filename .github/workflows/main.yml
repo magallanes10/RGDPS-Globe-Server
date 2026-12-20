@@ -55,14 +55,72 @@ jobs:
             fi
           done
 
+      - name: Restore GDProxy build cache
+        uses: actions/cache@v4
+        with:
+          path: gdproxy-build/target
+          key: gdproxy-${{ hashFiles('gdproxy.patch') }}-v1
+
+      - name: Build and start GDProxy for RGDPS
+        shell: bash
+        env:
+          GDPS_UPSTREAM_URL: ${{ secrets.GDPS_UPSTREAM_URL || 'https://www.rickgdps.xyz/datastore' }}
+        run: |
+          set -euo pipefail
+          git clone --quiet https://github.com/dankmeme01/gdproxy gdproxy-src
+          git -C gdproxy-src fetch --quiet --depth 1 origin 77cc461e1c04a4ebd9deadb6d3a563f46854ebea
+          git -C gdproxy-src checkout --quiet 77cc461e1c04a4ebd9deadb6d3a563f46854ebea
+          git -C gdproxy-src apply "$GITHUB_WORKSPACE/gdproxy.patch"
+
+          if [ ! -x gdproxy-build/target/release/gd-proxy ]; then
+            echo "Building GDProxy..."
+            (cd gdproxy-src && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/gdproxy-build/target" cargo build --release)
+          fi
+          GD_PROXY_BIN="$GITHUB_WORKSPACE/gdproxy-build/target/release/gd-proxy"
+
+          mkdir -p globed/gdproxy
+          SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          cat > globed/gdproxy/config.toml <<TOML
+          secret_key = "${SECRET_KEY}"
+          port = 3000
+          revoked_tokens = []
+          max_requests_per_second = 10
+          cache_ttl = 3600
+          behind_proxy = false
+          TOML
+
+          cd globed/gdproxy
+          token_output="$("$GD_PROXY_BIN" generate-token 2>&1)"
+          token="$(printf '%s\n' "$token_output" | grep -oE '[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' | tail -1 || true)"
+          if [ -z "$token" ]; then
+            echo "Failed to generate GDProxy token:"
+            printf '%s\n' "$token_output"
+            exit 1
+          fi
+          printf '%s' "$token" > "$GITHUB_WORKSPACE/globed/gdproxy-token"
+
+          export GD_PROXY_UPSTREAM_URL="${GDPS_UPSTREAM_URL%/}"
+          echo "Starting GDProxy, upstream: $GD_PROXY_UPSTREAM_URL"
+          nohup "$GD_PROXY_BIN" > gdproxy.log 2>&1 &
+          echo $! > gdproxy.pid
+
+          for i in $(seq 1 30); do
+            if timeout 1 bash -c "</dev/tcp/127.0.0.1/3000" 2>/dev/null; then
+              echo "GDProxy is listening on 127.0.0.1:3000"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "GDProxy failed to start:"
+          cat gdproxy.log || true
+          exit 1
+
       - name: Create and update config files
         shell: bash
         env:
           GS_PASSWORD: ${{ secrets.GLOBED_GS_PASSWORD || 'globed-internal-password-change-me' }}
           GAME_SERVER_ADDRESS: ${{ secrets.GAME_SERVER_ADDRESS }}
           GLOBED_ADMIN_IDS: ${{ secrets.GLOBED_ADMIN_IDS }}
-          GDPS_API_BASE_URL: ${{ secrets.GDPS_API_BASE_URL || 'https://rickgdps.xyz/datastore/' }}
-          GDPS_API_AUTH_TOKEN: ${{ secrets.GDPS_API_AUTH_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p globed/central-data/config globed/game-data globed/tunnels
@@ -105,8 +163,8 @@ jobs:
               return text[:m.start()] + f"[{section}]\n" + body + text[m.end():]
 
           gs_password = os.environ["GS_PASSWORD"]
-          gdps_url = os.environ.get("GDPS_API_BASE_URL", "").strip()
-          gdps_token = os.environ.get("GDPS_API_AUTH_TOKEN", "").strip()
+          gdps_url = "http://127.0.0.1:3000/database"
+          gdps_token = Path("globed/gdproxy-token").read_text().strip()
 
           game_address = os.environ.get("GAME_SERVER_ADDRESS", "").strip()
           if not game_address:
@@ -192,15 +250,8 @@ jobs:
           core_text = set_in_section(core_text, "quic", "enable", "false")
           core_text = set_in_section(core_text, "logging", "file_level", '"info"')
 
-          if gdps_url:
-              core_text = set_top_level(core_text, "gd_api_base_url", toml_str(gdps_url))
-          else:
-              core_text = remove_top_level(core_text, "gd_api_base_url")
-
-          if gdps_token:
-              core_text = set_top_level(core_text, "gd_api_auth_token", toml_str(gdps_token))
-          else:
-              core_text = remove_top_level(core_text, "gd_api_auth_token")
+          core_text = set_top_level(core_text, "gd_api_base_url", toml_str(gdps_url))
+          core_text = set_top_level(core_text, "gd_api_auth_token", toml_str(gdps_token))
 
           central_core.write_text(core_text)
 
@@ -519,6 +570,9 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
+          if [ -f globed/gdproxy/gdproxy.pid ]; then
+            kill "$(cat globed/gdproxy/gdproxy.pid)" 2>/dev/null || true
+          fi
           if [ -f globed/docker-compose.yml ]; then
             docker compose -f globed/docker-compose.yml stop -t 15 || true
           fi

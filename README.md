@@ -3,6 +3,7 @@
 Runs the Globed central server and game server on GitHub Actions, with:
 - Portwarp tunnel for the central server (stable `ws://` extra port on the same tunnel, or Cloudflare quick tunnel fallback if `CENTRAL_SERVER_URL` is unset)
 - Portwarp tunnel for the game server (`tcp+udp` on the public port from `GAME_SERVER_ADDRESS`, matching the public port)
+- Local [GDProxy](https://github.com/dankmeme01/gdproxy) caching proxy for RGDPS (`https://www.rickgdps.xyz/datastore`) so central-server GD API calls go through a token-authenticated local proxy
 - Automatic re-queue before the 6-hour GitHub Actions timeout
 - Persistent server data via Actions cache (SQLite databases are checkpointed before saving)
 
@@ -16,8 +17,7 @@ Runs the Globed central server and game server on GitHub Actions, with:
 | `GLOBED_ADMIN_IDS` | Optional comma-separated Geometry Dash **account IDs** to make `super_admins` in `central-data/config/users.toml`, e.g. `1536` |
 | `GAME_SERVER_ADDRESS` | Public Portwarp address from the tunnel dashboard, including port, e.g. `udp://host.pwrp.cc:12345` |
 | `GLOBED_GS_PASSWORD` | Optional internal game-server password |
-| `GDPS_API_BASE_URL` | Optional GDPS API base URL. Must match the GDPS used by players (`https://rickgdps.xyz/datastore/` for RGDPS, `https://www.boomlings.com/database` for official GD) |
-| `GDPS_API_AUTH_TOKEN` | Optional GDPS API token |
+| `GDPS_UPSTREAM_URL` | Optional upstream GD API base URL that GDProxy forwards to. Default `https://www.rickgdps.xyz/datastore` |
 
 ## Portwarp setup
 
@@ -65,3 +65,14 @@ This error is generated on the joining player's client. Globed only shares the l
 - Test with a public community level (not a built-in main level) and confirm the joiner can download it solo.
 - If the popup stays on `Fetching level data..`, check whether RGDPS/Cloudflare is blocking `getGJLevels21.php`, disable VPN/proxy on the joiner, and verify the GDPS handles Globed's level-by-ID fetch (`type=26`).
 - `GDPS_API_BASE_URL` / `gd_api_base_url` only affects server-side GD API calls (profiles, credits, featured levels). It does not change the joining client's level download.
+
+
+## GDPS API proxy (GDProxy)
+
+The workflow builds a lightly patched [dankmeme01/gdproxy](https://github.com/dankmeme01/gdproxy) (pinned commit, patch in `gdproxy.patch`) and runs it on `127.0.0.1:3000`:
+
+- Central server `core.toml` is configured with `gd_api_base_url = "http://127.0.0.1:3000/database"` and a per-run `gd_api_auth_token`.
+- GDProxy forwards requests to `GDPS_UPSTREAM_URL` (default `https://www.rickgdps.xyz/datastore`), caches read-only responses for 1 hour, and requires the generated `Authorization` token.
+- The first run builds GDProxy (~1 minute); the build is cached by `actions/cache` for subsequent restarts.
+
+Note: GDProxy runs on the same GitHub Actions runner as the central server, so it uses the runner's outbound IP. If RGDPS/Cloudflare challenges that IP (HTTP 403 `Just a moment...`), either disable the challenge for `/datastore/*.php` on RGDPS, or host GDProxy on a different host/VPS and point `gd_api_base_url`/`gd_api_auth_token` there.

@@ -1,0 +1,15 @@
+diff --git a/src/routes.rs b/src/routes.rs
+index cc5ba00..786739f 100644
+--- a/src/routes.rs
++++ b/src/routes.rs
+@@ -75,7 +75,9 @@ async fn forward_request(
+     form: Bytes,
+     state: &AppState,
+ ) -> anyhow::Result<(StatusCode, BytesMut)> {
+-    let url = format!("https://www.boomlings.com/database/{}", path).parse::<hyper::Uri>()?;
++    let upstream = std::env::var("GD_PROXY_UPSTREAM_URL")
++        .unwrap_or_else(|_| "https://www.boomlings.com/database".to_string());
++    let url = format!("{}/{}", upstream.trim_end_matches('/'), path).parse::<hyper::Uri>()?;
+ 
+     info!(?url, body_len = form.len(), "forwarding request");
+ 
