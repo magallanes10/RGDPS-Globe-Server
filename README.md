@@ -4,7 +4,7 @@ Runs the Globed central server and game server on GitHub Actions, with:
 - Portwarp tunnel for the central server (stable `ws://` extra port on the same tunnel, or Cloudflare quick tunnel fallback if `CENTRAL_SERVER_URL` is unset)
 - Portwarp tunnel for the game server (`tcp+udp` on the public port from `GAME_SERVER_ADDRESS`, matching the public port)
 - Automatic re-queue before the 6-hour GitHub Actions timeout
-- Persistent server data via Actions cache
+- Persistent server data via Actions cache (SQLite databases are checkpointed before saving)
 
 ## Required repository secrets
 
@@ -46,6 +46,14 @@ Runs the Globed central server and game server on GitHub Actions, with:
 ## Manual trigger
 
 Actions -> Globed Server -> Run workflow.
+
+## Restarts, disconnects, and data persistence
+
+GitHub-hosted runners have a hard 6-hour job limit. The workflow runs for roughly 5h 40m, then stops the containers, checkpoints and saves the SQLite databases (`db.sqlite`, `features.sqlite`) plus config, and queues the next run.
+
+- Players are disconnected during every restart (usually ~1-2 minutes of downtime). This is unavoidable on GitHub-hosted runners; use a self-hosted runner or VPS if you need 24/7 uptime without restarts.
+- Featured levels and player accounts are stored in `globed/central-data/features.sqlite` and `globed/central-data/db.sqlite`, restored from the Actions cache. If they disappear after a restart, check the run log for `Restore server data` / `Inspect restored server data` and make sure the cache was restored and saved.
+- `GLOBED_ADMIN_IDS` sets `super_admins` in `central-data/config/users.toml` on every run (for example `1536`). Repo admins can log in to the admin panel without a password. Update the secret and restart the workflow after changing it.
 
 ## Troubleshooting: `Failed to join the level. It is likely unlisted or deleted.`
 

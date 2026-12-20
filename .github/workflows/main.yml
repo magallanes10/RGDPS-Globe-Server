@@ -36,6 +36,25 @@ jobs:
           restore-keys: |
             globed-data-
 
+      - name: Inspect restored server data
+        shell: bash
+        env:
+          CACHE_MATCHED_KEY: ${{ steps.cache-restore.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          echo "Restored cache key: ${CACHE_MATCHED_KEY:-<none>}"
+          for f in \
+            globed/central-data/db.sqlite \
+            globed/central-data/features.sqlite \
+            globed/central-data/config/auth.toml \
+            globed/central-data/config/users.toml; do
+            if [ -f "$f" ]; then
+              echo "Found $f ($(stat -c%s "$f") bytes)"
+            else
+              echo "Missing $f"
+            fi
+          done
+
       - name: Create and update config files
         shell: bash
         env:
@@ -439,22 +458,41 @@ jobs:
           path: url.txt
           retention-days: 1
 
-      - name: Keep server alive (5h 10m)
+      - name: Keep server alive (5h 40m)
         shell: bash
         run: |
           set -euo pipefail
-          sleep 18600
+          sleep 20400
           echo "Reached end of keep-alive window."
           docker compose -f globed/docker-compose.yml ps || true
 
-      - name: Stop Globed servers to flush data
+      - name: Stop Globed servers and checkpoint databases
         if: always()
         shell: bash
         continue-on-error: true
         run: |
+          set -euo pipefail
           if [ -f globed/docker-compose.yml ]; then
-            docker compose -f globed/docker-compose.yml stop || true
+            docker compose -f globed/docker-compose.yml stop -t 15 || true
           fi
+          # Logs are rewritten every run; keep cached data small and focused on config/DBs.
+          rm -rf globed/central-data/logs globed/game-data/logs
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          for db in sorted(Path("globed/central-data").glob("*.sqlite")):
+              try:
+                  con = sqlite3.connect(db)
+                  con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                  result = con.execute("PRAGMA integrity_check").fetchone()[0]
+                  con.close()
+                  print(f"{db}: integrity={result}, size={db.stat().st_size} bytes")
+              except Exception as exc:
+                  print(f"::warning title=SQLite checkpoint failed::{db}: {exc}")
+          PY
+          find globed/central-data globed/game-data -maxdepth 2 -type f \
+            -printf '%s %p\n' 2>/dev/null | sort -n | tail -20 || true
 
       - name: Save server data
         if: always()
