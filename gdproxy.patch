@@ -1,5 +1,5 @@
 diff --git a/src/routes.rs b/src/routes.rs
-index cc5ba00..54fd4ff 100644
+index cc5ba00..a81de27 100644
 --- a/src/routes.rs
 +++ b/src/routes.rs
 @@ -52,7 +52,7 @@ pub async fn proxy_handler(
@@ -17,7 +17,7 @@ index cc5ba00..54fd4ff 100644
  ) -> anyhow::Result<(StatusCode, BytesMut)> {
 -    let url = format!("https://www.boomlings.com/database/{}", path).parse::<hyper::Uri>()?;
 +    let upstream = std::env::var("GD_PROXY_UPSTREAM_URL")
-+        .unwrap_or_else(|_| "https://www.boomlings.com/database".to_string());
++        .unwrap_or_else(|_| "https://www.rickgdps.xyz/datastore".to_string());
 +    let url = format!("{}/{}", upstream.trim_end_matches('/'), path).parse::<hyper::Uri>()?;
  
      info!(?url, body_len = form.len(), "forwarding request");
