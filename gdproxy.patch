@@ -1,3 +1,16 @@
+diff --git a/src/main.rs b/src/main.rs
+index b1f96e4..850c5fa 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -244,7 +244,7 @@ async fn main() {
+         .unwrap();
+ 
+     let mut app = Router::new()
+-        .route("/database/{*key}", post(routes::proxy_handler))
++        .route("/datastore/{*key}", post(routes::proxy_handler))
+         .with_state(state);
+ 
+     app = app.layer(
 diff --git a/src/routes.rs b/src/routes.rs
 index cc5ba00..a81de27 100644
 --- a/src/routes.rs

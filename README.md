@@ -71,7 +71,7 @@ This error is generated on the joining player's client. Globed only shares the l
 
 The workflow builds a lightly patched [dankmeme01/gdproxy](https://github.com/dankmeme01/gdproxy) (pinned commit, patch in `gdproxy.patch`) and runs it on `127.0.0.1:3000`:
 
-- Central server `core.toml` is configured with `gd_api_base_url = "http://127.0.0.1:3000/database"` and a per-run `gd_api_auth_token`.
+- Central server `core.toml` is configured with `gd_api_base_url = "http://127.0.0.1:3000/datastore"` and a per-run `gd_api_auth_token`.
 - GDProxy forwards requests to `GDPS_UPSTREAM_URL` (default `https://www.rickgdps.xyz/datastore`), caches read-only responses for 1 hour, and requires the generated `Authorization` token.
 - The first run builds GDProxy (~1 minute); the build is cached by `actions/cache` for subsequent restarts.
 

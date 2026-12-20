@@ -163,7 +163,7 @@ jobs:
               return text[:m.start()] + f"[{section}]\n" + body + text[m.end():]
 
           gs_password = os.environ["GS_PASSWORD"]
-          gdps_url = "http://127.0.0.1:3000/database"
+          gdps_url = "http://127.0.0.1:3000/datastore"
           gdps_token = Path("globed/gdproxy-token").read_text().strip()
 
           game_address = os.environ.get("GAME_SERVER_ADDRESS", "").strip()
