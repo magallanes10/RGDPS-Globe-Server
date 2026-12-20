@@ -1,7 +1,16 @@
 diff --git a/src/routes.rs b/src/routes.rs
-index cc5ba00..786739f 100644
+index cc5ba00..54fd4ff 100644
 --- a/src/routes.rs
 +++ b/src/routes.rs
+@@ -52,7 +52,7 @@ pub async fn proxy_handler(
+ 
+     match forward_request(&path, form, &state).await {
+         Ok(resp) => {
+-            if should_cache {
++            if should_cache && resp.0.is_success() {
+                 state.cache_response(ckey, resp).await
+             } else {
+                 (resp.0, resp.1.freeze())
 @@ -75,7 +75,9 @@ async fn forward_request(
      form: Bytes,
      state: &AppState,
